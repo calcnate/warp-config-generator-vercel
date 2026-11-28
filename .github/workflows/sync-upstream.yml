@@ -1,0 +1,42 @@
+name: Sync Upstream
+
+on:
+  schedule:
+    # 每天北京时间 08:00 (UTC 00:00) 自动检查同步一次
+    - cron: '0 0 * * *'
+  workflow_dispatch: # 允许在 Actions 页面手动触发
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Sync fork with upstream
+        id: sync
+        env:
+          GH_TOKEN: ${{ secrets.SYNC_TOKEN || secrets.GITHUB_TOKEN }}
+        run: |
+          DEFAULT_BRANCH=$(gh api "repos/${{ github.repository }}" --jq '.default_branch')
+          echo "Syncing branch: $DEFAULT_BRANCH"
+          RESPONSE=$(gh api \
+            --method POST \
+            -H "Accept: application/vnd.github+json" \
+            "/repos/${{ github.repository }}/merge-upstream" \
+            -f branch="$DEFAULT_BRANCH")
+          echo "$RESPONSE"
+          MERGE_TYPE=$(echo "$RESPONSE" | jq -r '.merge_type // "none"')
+          echo "merge_type=$MERGE_TYPE" >> "$GITHUB_OUTPUT"
+
+      - name: Trigger Vercel Deploy Hook (if configured)
+        if: steps.sync.outputs.merge_type != 'none'
+        env:
+          VERCEL_DEPLOY_HOOK: ${{ secrets.VERCEL_DEPLOY_HOOK }}
+        run: |
+          if [ -n "$VERCEL_DEPLOY_HOOK" ]; then
+            echo "Upstream updates merged (${{ steps.sync.outputs.merge_type }}), triggering Vercel deploy..."
+            curl -fsSL -X POST "$VERCEL_DEPLOY_HOOK"
+          else
+            echo "VERCEL_DEPLOY_HOOK not set; skipping manual deploy trigger."
+          fi
